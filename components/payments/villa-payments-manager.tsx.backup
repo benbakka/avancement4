@@ -1,0 +1,1639 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { useStore } from '@/lib/store';
+import { apiService } from '@/lib/api';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { 
+  DollarSign, 
+  Search, 
+  Building2, 
+  ChevronDown,
+  ChevronRight,
+  CheckCircle,
+  Clock,
+  Users,
+  ClipboardList,
+  AlertTriangle,
+  TrendingUp,
+  Eye,
+  Receipt,
+  CreditCard,
+  Edit,
+  Save,
+  X,
+  Wrench,
+  Calendar
+} from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
+
+export function VillaPaymentsManager() {
+  const { 
+    selectedProject, 
+    villas, 
+    categories, 
+    tasks, 
+    teams,
+    updateTask,
+    getVillasByProject,
+    getCategoriesByVilla 
+  } = useStore();
+  
+  const { toast } = useToast();
+  
+  // Hierarchical state management like dashboard
+  const [openVillas, setOpenVillas] = useState<Set<string>>(new Set());
+  const [openCategories, setOpenCategories] = useState<Set<string>>(new Set());
+  const [openTasks, setOpenTasks] = useState<Set<string>>(new Set());
+  
+  // Legacy filters for compatibility
+  const [selectedVilla, setSelectedVilla] = useState('all-villas');
+  const [selectedCategory, setSelectedCategory] = useState('all-categories');
+  const [selectedTask, setSelectedTask] = useState('all-tasks');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [selectedTaskForPayment, setSelectedTaskForPayment] = useState<any>(null);
+  const [partialPaymentAmount, setPartialPaymentAmount] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [totalAmount, setTotalAmount] = useState<number>(0);
+  const [paidAmount, setPaidAmount] = useState<number>(0);
+  const [paymentStatus, setPaymentStatus] = useState<'received' | 'paid' | 'partial'>('received');
+  const [searchTerm, setSearchTerm] = useState<string>(''); // Keep for compatibility
+  
+  // Toggle functions for collapsible sections
+  const toggleVilla = (villaId: string) => {
+    const newOpenVillas = new Set(openVillas);
+    if (newOpenVillas.has(villaId)) {
+      newOpenVillas.delete(villaId);
+    } else {
+      newOpenVillas.add(villaId);
+    }
+    setOpenVillas(newOpenVillas);
+  };
+  
+  const toggleCategory = (categoryId: string) => {
+    const newOpenCategories = new Set(openCategories);
+    if (newOpenCategories.has(categoryId)) {
+      newOpenCategories.delete(categoryId);
+    } else {
+      newOpenCategories.add(categoryId);
+    }
+    setOpenCategories(newOpenCategories);
+  };
+  
+  const toggleTask = (taskId: string) => {
+    const newOpenTasks = new Set(openTasks);
+    if (newOpenTasks.has(taskId)) {
+      newOpenTasks.delete(taskId);
+    } else {
+      newOpenTasks.add(taskId);
+    }
+    setOpenTasks(newOpenTasks);
+  };
+
+  // Use all villas instead of filtering by project for payment management
+  // This allows payment management across all villas like the dashboard
+  const allVillas = villas;
+  
+
+  
+  // Get categories for selected villa (or all categories if no villa selected)
+  const villaCategories = selectedVilla && selectedVilla !== 'all-villas' ? getCategoriesByVilla(selectedVilla) : categories;
+  
+  // Get tasks based on current selection level
+  const getTasksToDisplay = () => {
+    if (selectedTask && selectedTask !== 'all-tasks') {
+      // Show specific task
+      const taskData = tasks.find(task => task.id === selectedTask);
+      return taskData ? [taskData] : [];
+    } else if (selectedCategory && selectedCategory !== 'all-categories') {
+      // Show tasks from selected category
+      return selectedVilla && selectedVilla !== 'all-villas'
+        ? tasks.filter(task => task.categoryId === selectedCategory && task.villaId === selectedVilla)
+        : tasks.filter(task => task.categoryId === selectedCategory);
+    } else if (selectedVilla && selectedVilla !== 'all-villas') {
+      // Show all tasks from selected villa
+      return tasks.filter(task => task.villaId === selectedVilla);
+    } else {
+      // Show all tasks from all villas
+      return tasks;
+    }
+  };
+  
+  const categoryTasks = getTasksToDisplay();
+  
+  // Get selected task
+  const selectedTaskData = selectedTask ? tasks.find(task => task.id === selectedTask) : null;
+  
+  // For statistics, use all tasks from selected villa or all tasks if no villa selected
+  const villaTasks = selectedVilla && selectedVilla !== 'all-villas' ? tasks.filter(task => task.villaId === selectedVilla) : tasks;
+  
+  // Reset selections when parent selection changes
+  useEffect(() => {
+    setSelectedCategory('');
+    setSelectedTask('');
+  }, [selectedVilla]);
+  
+  useEffect(() => {
+    setSelectedTask('');
+  }, [selectedCategory]);
+  
+  // Fetch tasks for all villas or selected villa
+  useEffect(() => {
+    const fetchTasksForVilla = async () => {
+      setLoading(true);
+      try {
+        console.log(`Fetching tasks for selection: ${selectedVilla}`);
+        
+        if (selectedVilla === 'all-villas') {
+          // When "All Villas" is selected, fetch all tasks directly to avoid duplicates
+          console.log('Fetching all tasks for all villas');
+          const allTasks = await apiService.getTasks(); // Get all tasks without category filter
+          
+          if (Array.isArray(allTasks)) {
+            // Parse backend date arrays to JavaScript Date objects
+            const parseBackendDate = (dateArray: any): Date => {
+              if (Array.isArray(dateArray) && dateArray.length >= 3) {
+                const [year, month, day, hour = 0, minute = 0, second = 0] = dateArray;
+                return new Date(year, month - 1, day, hour, minute, second);
+              }
+              return dateArray ? new Date(dateArray) : new Date();
+            };
+            
+            // Convert backend tasks to frontend format
+            const frontendTasks = allTasks.map((task: any) => ({
+              id: task.id.toString(),
+              categoryId: (task.category?.id || task.categoryId || '').toString(),
+              villaId: (task.villa?.id || task.villaId || '').toString(),
+              name: task.name,
+              description: task.description || '',
+              teamId: task.team?.id?.toString() || task.teamId?.toString() || undefined,
+              status: (task.status?.toLowerCase() as 'pending' | 'in_progress' | 'completed' | 'delayed') || 'pending',
+              progress: task.progress || 0,
+              progressStatus: (task.progressStatus?.toLowerCase() as 'on_schedule' | 'ahead' | 'behind' | 'at_risk') || 'on_schedule',
+              startDate: parseBackendDate(task.startDate),
+              endDate: parseBackendDate(task.endDate),
+              plannedStartDate: parseBackendDate(task.plannedStartDate),
+              plannedEndDate: parseBackendDate(task.plannedEndDate),
+              amount: task.amount || 0,
+              paidAmount: task.paidAmount || 0,
+              isReceived: task.isReceived || false,
+              isPaid: task.isPaid || false,
+              photos: task.photos || [],
+              remarks: task.remarks || '',
+              createdAt: parseBackendDate(task.createdAt),
+              updatedAt: parseBackendDate(task.updatedAt)
+            }));
+            
+            // Replace all tasks in store to avoid duplicates
+            useStore.setState({ tasks: frontendTasks });
+            console.log(`✅ Loaded ${frontendTasks.length} tasks for all villas`);
+          }
+        } else {
+          // When specific villa is selected, fetch tasks for that villa only
+          if (!villaCategories.length) return;
+          
+          const allVillaTasks: any[] = [];
+          
+          // Fetch tasks for each category of the selected villa
+          for (const category of villaCategories) {
+            try {
+              const categoryTasks = await apiService.getTasksByCategoryAndVilla(category.id, selectedVilla);
+              
+              if (Array.isArray(categoryTasks)) {
+                // Parse backend date arrays to JavaScript Date objects
+                const parseBackendDate = (dateArray: any): Date => {
+                  if (Array.isArray(dateArray) && dateArray.length >= 3) {
+                    const [year, month, day, hour = 0, minute = 0, second = 0] = dateArray;
+                    return new Date(year, month - 1, day, hour, minute, second);
+                  }
+                  return dateArray ? new Date(dateArray) : new Date();
+                };
+                
+                // Convert backend tasks to frontend format
+                const frontendTasks = categoryTasks.map(task => ({
+                  id: task.id.toString(),
+                  categoryId: category.id,
+                  villaId: selectedVilla,
+                  name: task.name,
+                  description: task.description || '',
+                  teamId: task.teamId || undefined,
+                  status: (task.status?.toLowerCase() as 'pending' | 'in_progress' | 'completed' | 'delayed') || 'pending',
+                  progress: task.progress || 0,
+                  progressStatus: (task.progressStatus?.toLowerCase() as 'on_schedule' | 'ahead' | 'behind' | 'at_risk') || 'on_schedule',
+                  startDate: parseBackendDate(task.startDate),
+                  endDate: parseBackendDate(task.endDate),
+                  plannedStartDate: parseBackendDate(task.plannedStartDate),
+                  plannedEndDate: parseBackendDate(task.plannedEndDate),
+                  amount: task.amount || 0,
+                  paidAmount: task.paidAmount || 0,
+                  isReceived: task.isReceived || false,
+                  isPaid: task.isPaid || false,
+                  photos: task.photos || [],
+                  remarks: task.remarks || '',
+                  createdAt: parseBackendDate(task.createdAt),
+                  updatedAt: parseBackendDate(task.updatedAt)
+                }));
+                
+                allVillaTasks.push(...frontendTasks);
+                console.log(`✅ Loaded ${frontendTasks.length} tasks for category ${category.name}`);
+              }
+            } catch (error) {
+              console.error(`Failed to fetch tasks for category ${category.id}:`, error);
+            }
+          }
+          
+          // Update store with tasks for the selected villa only
+          const { tasks: currentTasks } = useStore.getState();
+          const otherTasks = currentTasks.filter((t: any) => t.villaId !== selectedVilla);
+          useStore.setState({ tasks: [...otherTasks, ...allVillaTasks] });
+        }
+        
+        console.log(`✅ Finished loading tasks for villa ${selectedVilla}`);
+      } catch (error) {
+        console.error('Failed to fetch tasks for villa:', error);
+      } finally {
+        setLoading(false);
+      }
+    };
+    
+    fetchTasksForVilla();
+  }, [selectedVilla, villaCategories.length, allVillas.length]); // Re-run when villa, categories, or all villas change
+  
+  // Filter tasks based on search and status (for the selected task or category tasks)
+  const tasksToFilter = selectedTask && selectedTask !== 'all-tasks' ? (selectedTaskData ? [selectedTaskData] : []) : categoryTasks;
+  const filteredTasks = tasksToFilter.filter(task => {
+    if (!task) return false;
+    const matchesSearch = task.name.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || 
+                         (statusFilter === 'paid' && task.isPaid) ||
+                         (statusFilter === 'unpaid' && !task.isPaid) ||
+                         (statusFilter === 'received' && task.isReceived) ||
+                         (statusFilter === 'unreceived' && !task.isReceived);
+    return matchesSearch && matchesStatus;
+  });
+
+  // Calculate payment statistics
+  const paymentStats = {
+    totalTasks: villaTasks.length,
+    totalAmount: villaTasks.reduce((sum, task) => sum + (task.amount || 0), 0),
+    receivedTasks: villaTasks.filter(task => task.isReceived).length,
+    paidTasks: villaTasks.filter(task => task.isPaid).length,
+    amountReceived: villaTasks.filter(task => task.isReceived).reduce((sum, task) => sum + (task.amount || 0), 0),
+    amountPaid: villaTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0), // Use actual paid amounts
+    remainingBalance: 0, // Will be calculated below
+  };
+
+  paymentStats.remainingBalance = paymentStats.totalAmount - paymentStats.amountPaid;
+
+  // Calculate team totals
+  const teamTotals = teams.reduce((acc, team) => {
+    const teamTasks = villaTasks.filter(task => task.teamId === team.id);
+    const totalAmount = teamTasks.reduce((sum, task) => sum + (task.amount || 0), 0);
+    const receivedAmount = teamTasks.filter(task => task.isReceived).reduce((sum, task) => sum + (task.amount || 0), 0);
+    const paidAmount = teamTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0); // Use actual paid amounts
+    
+    acc[team.id] = {
+      teamName: team.name,
+      totalAmount,
+      receivedAmount,
+      paidAmount,
+      pendingAmount: receivedAmount - paidAmount,
+      tasksCount: teamTasks.length
+    };
+    return acc;
+  }, {} as Record<string, any>);
+
+  const toggleCategoryExpansion = (categoryId: string) => {
+    const newExpanded = new Set(openCategories);
+    if (newExpanded.has(categoryId)) {
+      newExpanded.delete(categoryId);
+    } else {
+      newExpanded.add(categoryId);
+    }
+    setOpenCategories(newExpanded);
+  };
+
+  const handleMarkAsReceived = async (taskId: string) => {
+    try {
+      setLoading(true);
+      await apiService.markTaskAsReceived(taskId);
+      updateTask(taskId, { isReceived: true });
+      
+      toast({
+        title: 'Tâche réceptionnée',
+        description: 'La tâche a été marquée comme réceptionnée.',
+      });
+    } catch (error) {
+      console.error('Failed to mark task as received:', error);
+      toast({
+        title: 'Erreur',
+        description: 'Impossible de marquer la tâche comme réceptionnée.',
+        variant: 'destructive'
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMarkAsPaid = async (taskId: string) => {
+    try {
+      setLoading(true);
+      await apiService.markTaskAsPaid(taskId);
+      updateTask(taskId, { isPaid: true });
+      
+      toast({
+        title: 'Paiement effectué',
+        description: 'La tâche a été marquée comme payée.',
+      });
+    } catch (error) {
+      console.error('Failed to mark task as paid:', error);
+      toast({
+        title: 'Erreur',
+        description: 'Impossible de marquer la tâche comme payée.',
+        variant: 'destructive'
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const getTeamName = (teamId: string | undefined) => {
+    if (!teamId) return 'Non assignée';
+    const team = teams.find(t => t.id === teamId);
+    return team?.name || 'Non assignée';
+  };
+
+  const getCategoryName = (categoryId: string | undefined) => {
+    if (!categoryId) return 'Catégorie inconnue';
+    const category = categories.find(c => c.id === categoryId);
+    return category?.name || 'Catégorie inconnue';
+  };
+
+  const getVillaName = (villaId: string | undefined) => {
+    if (!villaId) return 'Villa inconnue';
+    const villa = allVillas.find(v => v.id === villaId);
+    return villa ? `${villa.name} - ${villa.type}` : 'Villa inconnue';
+  };
+
+  // Payment modal functions
+  const openPaymentModal = (task: any) => {
+    setSelectedTaskForPayment(task);
+    setTotalAmount(task.amount || 0);
+    setPaidAmount(task.paidAmount || 0); // Use existing paid amount
+    // Determine status based on paid amount
+    if ((task.paidAmount || 0) === 0) {
+      setPaymentStatus('received');
+    } else if ((task.paidAmount || 0) >= (task.amount || 0)) {
+      setPaymentStatus('paid');
+    } else {
+      setPaymentStatus('partial');
+    }
+    setPaymentModalOpen(true);
+  };
+
+  const closePaymentModal = () => {
+    setPaymentModalOpen(false);
+    setSelectedTaskForPayment(null);
+    setTotalAmount(0);
+    setPaidAmount(0);
+    setPaymentStatus('received');
+  };
+
+  // Calculate remaining balance
+  const remainingBalance = totalAmount - paidAmount;
+
+  // Auto-adjust payment status based on amounts
+  useEffect(() => {
+    if (paidAmount === 0) {
+      setPaymentStatus('received');
+    } else if (paidAmount >= totalAmount && totalAmount > 0) {
+      setPaymentStatus('paid');
+    } else if (paidAmount > 0 && paidAmount < totalAmount) {
+      setPaymentStatus('partial');
+    }
+  }, [paidAmount, totalAmount]);
+
+  const handlePaymentUpdate = async () => {
+    if (!selectedTaskForPayment) return;
+    
+    try {
+      setLoading(true);
+      
+      // Use the new partial payment API method
+      const updatedTask = await apiService.updateTaskPaymentWithPartial(
+        selectedTaskForPayment.id,
+        totalAmount,
+        paidAmount,
+        paymentStatus
+      );
+      
+      // Update local store with the updated task data
+      updateTask(selectedTaskForPayment.id, {
+        amount: updatedTask.amount,
+        paidAmount: updatedTask.paidAmount,
+        isReceived: updatedTask.isReceived,
+        isPaid: updatedTask.isPaid
+      });
+      
+      // Reload tasks data to ensure UI is synchronized with backend
+      if (selectedVilla && villaCategories.length) {
+        for (const category of villaCategories) {
+          try {
+            const categoryTasks = await apiService.getTasksByCategoryAndVilla(category.id, selectedVilla);
+            
+            if (Array.isArray(categoryTasks)) {
+              // Parse backend date arrays to JavaScript Date objects
+              const parseBackendDate = (dateArray: any): Date => {
+                if (Array.isArray(dateArray) && dateArray.length >= 3) {
+                  const [year, month, day, hour = 0, minute = 0, second = 0] = dateArray;
+                  return new Date(year, month - 1, day, hour, minute, second);
+                }
+                return dateArray ? new Date(dateArray) : new Date();
+              };
+              
+              // Convert backend tasks to frontend format
+              const frontendTasks = categoryTasks.map(task => ({
+                id: task.id.toString(),
+                categoryId: category.id,
+                villaId: selectedVilla,
+                name: task.name,
+                description: task.description || '',
+                teamId: task.teamId || undefined,
+                status: (task.status?.toLowerCase() as 'pending' | 'in_progress' | 'completed' | 'delayed') || 'pending',
+                progress: task.progress || 0,
+                progressStatus: (task.progressStatus?.toLowerCase() as 'on_schedule' | 'ahead' | 'behind' | 'at_risk') || 'on_schedule',
+                startDate: parseBackendDate(task.startDate),
+                endDate: parseBackendDate(task.endDate),
+                plannedStartDate: parseBackendDate(task.plannedStartDate),
+                plannedEndDate: parseBackendDate(task.plannedEndDate),
+                amount: task.amount || 0,
+                paidAmount: task.paidAmount || 0, // Use backend paidAmount field
+                isReceived: task.isReceived || false,
+                isPaid: task.isPaid || false,
+                photos: task.photos || [],
+                remarks: task.remarks || '',
+                createdAt: parseBackendDate(task.createdAt),
+                updatedAt: parseBackendDate(task.updatedAt)
+              }));
+              
+              // Remove existing tasks for this category/villa combination to avoid duplicates
+              const { tasks: currentTasks } = useStore.getState();
+              const otherTasks = currentTasks.filter((t: any) => 
+                !(t.categoryId === category.id && t.villaId === selectedVilla)
+              );
+              
+              // Update store with new tasks
+              useStore.setState(state => ({
+                tasks: [...otherTasks, ...frontendTasks]
+              }));
+            }
+          } catch (error) {
+            console.error(`Failed to reload tasks for category ${category.id}:`, error);
+          }
+        }
+      }
+      
+      toast({
+        title: 'Paiement mis à jour',
+        description: `Le paiement de la tâche "${selectedTaskForPayment.name}" a été mis à jour. Montant payé: ${paidAmount} DH / ${totalAmount} DH`,
+      });
+      
+      closePaymentModal();
+    } catch (error) {
+      console.error('Failed to update payment:', error);
+      toast({
+        title: 'Erreur',
+        description: 'Impossible de mettre à jour le paiement.',
+        variant: 'destructive'
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Remove project requirement - payment page should work across all projects like dashboard
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-gray-900">Gestion des Paiements</h1>
+          <p className="text-gray-600 mt-1">
+            {selectedProject ? (
+              <>Projet: <span className="font-semibold">{selectedProject.name}</span></>
+            ) : (
+              <>Tous les projets</>
+            )}
+          </p>
+        </div>
+      </div>
+
+      {/* Hierarchical Selection */}
+      <Card className="bg-gradient-to-r from-blue-50 via-indigo-50 to-purple-50 border-blue-200/50">
+        <CardHeader>
+          <CardTitle className="flex items-center">
+            <Building2 className="h-5 w-5 mr-2" />
+            Sélection hiérarchique
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Villa Selection */}
+            <div>
+              <Label className="text-sm font-medium text-gray-700 mb-2 block">1. Filtrer par villa (optionnel)</Label>
+              <Select value={selectedVilla} onValueChange={setSelectedVilla}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Toutes les villas" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all-villas">
+                    <div className="flex items-center">
+                      <Building2 className="h-4 w-4 mr-2" />
+                      Toutes les villas
+                    </div>
+                  </SelectItem>
+                  {allVillas.map((villa) => (
+                    <SelectItem key={villa.id} value={villa.id}>
+                      <div className="flex items-center">
+                        <Building2 className="h-4 w-4 mr-2" />
+                        {villa.name} - {villa.type}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            
+            {/* Category Selection */}
+            <div>
+              <Label className="text-sm font-medium text-gray-700 mb-2 block">2. Filtrer par catégorie (optionnel)</Label>
+              <Select 
+                value={selectedCategory} 
+                onValueChange={setSelectedCategory}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Toutes les catégories" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all-categories">
+                    <div className="flex items-center">
+                      <ClipboardList className="h-4 w-4 mr-2" />
+                      Toutes les catégories
+                    </div>
+                  </SelectItem>
+                  {villaCategories.map((category) => (
+                    <SelectItem key={category.id} value={category.id}>
+                      <div className="flex items-center">
+                        <ClipboardList className="h-4 w-4 mr-2" />
+                        {category.name}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            
+            {/* Task Selection */}
+            <div>
+              <Label className="text-sm font-medium text-gray-700 mb-2 block">3. Filtrer par tâche (optionnel)</Label>
+              <Select 
+                value={selectedTask} 
+                onValueChange={setSelectedTask}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Toutes les tâches" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all-tasks">
+                    <div className="flex items-center">
+                      <ClipboardList className="h-4 w-4 mr-2" />
+                      Toutes les tâches
+                    </div>
+                  </SelectItem>
+                  {categoryTasks.map((task) => (
+                    <SelectItem key={task.id} value={task.id}>
+                      <div className="flex items-center">
+                        <ClipboardList className="h-4 w-4 mr-2" />
+                        {task.name}
+                      </div>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          
+          {/* Search Bar */}
+          <div className="mt-4">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Input
+                placeholder="Rechercher dans les tâches sélectionnées..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="pl-10"
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Payment Statistics - Always show */}
+      <>
+        {/* Payment Statistics */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card>
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-blue-600">{paymentStats.totalTasks}</div>
+                  <div className="text-sm text-gray-600">Tâches totales</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-green-600">{paymentStats.amountReceived.toLocaleString()} DH</div>
+                  <div className="text-sm text-gray-600">Montant reçu</div>
+                  <div className="text-xs text-gray-500">{paymentStats.receivedTasks} tâches</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-purple-600">{paymentStats.amountPaid.toLocaleString()} DH</div>
+                  <div className="text-sm text-gray-600">Montant payé</div>
+                  <div className="text-xs text-gray-500">{paymentStats.paidTasks} tâches</div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="pt-6">
+                <div className="text-center">
+                  <div className="text-2xl font-bold text-orange-600">{paymentStats.remainingBalance.toLocaleString()} DH</div>
+                  <div className="text-sm text-gray-600">Solde restant</div>
+                  <div className="text-xs text-gray-500">{Math.round((paymentStats.amountPaid / paymentStats.totalAmount) * 100)}% payé</div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Filters */}
+          <Card>
+            <CardContent className="pt-6">
+              <div className="flex space-x-4">
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger className="w-48">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Tous les statuts</SelectItem>
+                    <SelectItem value="received">Réceptionnées</SelectItem>
+                    <SelectItem value="unreceived">Non réceptionnées</SelectItem>
+                    <SelectItem value="paid">Payées</SelectItem>
+                    <SelectItem value="unpaid">Non payées</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Team Totals Summary */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center">
+                <Users className="h-5 w-5 mr-2" />
+                Résumé par équipe
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {Object.values(teamTotals).filter((team: any) => team.tasksCount > 0).map((team: any) => (
+                  <Card key={team.teamName} className="border-l-4 border-l-blue-500">
+                    <CardContent className="pt-4">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h4 className="font-semibold text-gray-900">{team.teamName}</h4>
+                          <Badge variant="outline">{team.tasksCount} tâches</Badge>
+                        </div>
+                        <div className="space-y-2 text-sm">
+                          <div className="flex justify-between">
+                            <span className="text-gray-600">Total:</span>
+                            <span className="font-medium">{team.totalAmount.toLocaleString()} DH</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-gray-600">Reçu:</span>
+                            <span className="font-medium text-green-600">{team.receivedAmount.toLocaleString()} DH</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-gray-600">Payé:</span>
+                            <span className="font-medium text-blue-600">{team.paidAmount.toLocaleString()} DH</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-gray-600">En attente:</span>
+                            <span className="font-medium text-orange-600">{team.pendingAmount.toLocaleString()} DH</span>
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-xs">
+                            <span>Progression paiement</span>
+                            <span>{team.totalAmount > 0 ? Math.round((team.paidAmount / team.totalAmount) * 100) : 0}%</span>
+                          </div>
+                          <Progress 
+                            value={team.totalAmount > 0 ? (team.paidAmount / team.totalAmount) * 100 : 0} 
+                            className="h-2" 
+                          />
+                        </div>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Villa Payment Details - Hierarchical Structure */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold text-gray-900">
+                Détails des paiements - {getVillaName(selectedVilla)}
+                {selectedCategory && ` > ${getCategoryName(selectedCategory)}`}
+                {selectedTask && selectedTaskData && ` > ${selectedTaskData.name}`}
+              </h2>
+            </div>
+
+            {/* Show message if no selection made */}
+            {!selectedCategory && (
+              <Card className="border-2 border-dashed border-gray-300">
+                <CardContent className="pt-6">
+                  <div className="text-center text-gray-500">
+                    <ClipboardList className="h-12 w-12 mx-auto mb-4 text-gray-400" />
+                    <h3 className="text-lg font-medium mb-2">Sélectionnez une catégorie</h3>
+                    <p>Choisissez une villa et une catégorie pour voir les détails des paiements.</p>
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+            
+            {/* Show tasks based on current selection level */}
+            {filteredTasks.length > 0 && (
+              <Card className="border-l-4 border-l-orange-500">
+                <CardHeader>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center space-x-3">
+                      <div className="p-2 bg-orange-100 rounded-lg">
+                        <ClipboardList className="h-5 w-5 text-orange-600" />
+                      </div>
+                      <div>
+                        <CardTitle className="text-lg">
+                          {(() => {
+                            if (selectedTask && selectedTask !== 'all-tasks' && selectedTaskData) {
+                              return selectedTaskData.name;
+                            } else if (selectedCategory && selectedCategory !== 'all-categories') {
+                              return getCategoryName(selectedCategory);
+                            } else if (selectedVilla && selectedVilla !== 'all-villas') {
+                              return `${allVillas.find((v: any) => v.id === selectedVilla)?.name || 'Villa'} - Toutes les tâches`;
+                            } else {
+                              return 'Toutes les tâches de toutes les villas';
+                            }
+                          })()}
+                        </CardTitle>
+                        <div className="flex items-center space-x-4 text-sm text-gray-600">
+                          <span>{filteredTasks.length} tâche{filteredTasks.length > 1 ? 's' : ''}</span>
+                          <span>{filteredTasks.reduce((sum, task) => sum + (task.amount || 0), 0).toLocaleString()} DH total</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-4">
+                      <div className="text-center">
+                        <div className="text-sm font-bold text-green-600">
+                          {filteredTasks.filter(task => task.isReceived).reduce((sum, task) => sum + (task.amount || 0), 0).toLocaleString()} DH
+                        </div>
+                        <div className="text-xs text-gray-600">Reçu</div>
+                      </div>
+                      <div className="text-center">
+                        <div className="text-sm font-bold text-blue-600">
+                          {filteredTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0).toLocaleString()} DH
+                        </div>
+                        <div className="text-xs text-gray-600">Payé</div>
+                      </div>
+                      <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200">
+                        {(() => {
+                          const totalAmount = filteredTasks.reduce((sum, task) => sum + (task.amount || 0), 0);
+                          const paidAmount = filteredTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0);
+                          return totalAmount > 0 ? Math.round((paidAmount / totalAmount) * 100) : 0;
+                        })()}% payé
+                      </Badge>
+                    </div>
+                  </div>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-4">
+                    {/* Hierarchical Payment Structure - Villa → Category → Tasks */}
+                    {allVillas.length === 0 ? (
+                      <div className="text-center py-8 text-gray-500">
+                        <Building2 className="h-12 w-12 mx-auto mb-4 text-gray-400" />
+                        <p>Aucune villa trouvée</p>
+                      </div>
+                    ) : (
+                      allVillas.map((villa) => {
+                        const villaCategories = getCategoriesByVilla(villa.id);
+                        const isVillaOpen = openVillas.has(villa.id);
+                        
+                        // Calculate villa payment stats
+                        const villaTasks = villaCategories.flatMap(cat => getTasksByCategory(cat.id));
+                        const villaTotal = villaTasks.reduce((sum, task) => sum + (task.amount || 0), 0);
+                        const villaReceived = villaTasks.filter(task => task.isReceived).reduce((sum, task) => sum + (task.amount || 0), 0);
+                        const villaPaid = villaTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0);
+                        const villaProgress = villaTotal > 0 ? Math.round((villaPaid / villaTotal) * 100) : 0;
+
+                        return (
+                          <Card key={`villa-${villa.id}`} className="overflow-hidden">
+                            <Collapsible open={isVillaOpen} onOpenChange={() => toggleVilla(villa.id)}>
+                              <CollapsibleTrigger asChild>
+                                <CardHeader className="cursor-pointer hover:bg-gray-50 transition-colors">
+                                  <div className="flex items-center justify-between">
+                                    <div className="flex items-center space-x-3">
+                                      {isVillaOpen ? (
+                                        <ChevronDown className="h-4 w-4 text-gray-500" />
+                                      ) : (
+                                        <ChevronRight className="h-4 w-4 text-gray-500" />
+                                      )}
+                                      <Building2 className="h-5 w-5 text-blue-600" />
+                                      <div>
+                                        <CardTitle className="text-lg">{villa.name}</CardTitle>
+                                        <p className="text-sm text-gray-600">{villa.type} • {villa.surface}m²</p>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center space-x-4 text-sm">
+                                      <div className="text-center">
+                                        <div className="font-bold text-green-600">
+                                          {villaReceived.toLocaleString()} DH
+                                        </div>
+                                        <div className="text-xs text-gray-600">Reçu</div>
+                                      </div>
+                                      <div className="text-center">
+                                        <div className="font-bold text-blue-600">
+                                          {villaPaid.toLocaleString()} DH
+                                        </div>
+                                        <div className="text-xs text-gray-600">Payé</div>
+                                      </div>
+                                      <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200">
+                                        {villaProgress}% payé
+                                      </Badge>
+                                    </div>
+                                  </div>
+                                  <Progress value={villaProgress} className="h-2 mt-2" />
+                                </CardHeader>
+                              </CollapsibleTrigger>
+                              <CollapsibleContent>
+                                <CardContent className="pt-0">
+                                  <div className="space-y-3 ml-6">
+                                    {villaCategories.length === 0 ? (
+                                      <p className="text-gray-500 text-sm py-4">Aucune catégorie définie</p>
+                                    ) : (
+                                      villaCategories.map((category) => {
+                                        const categoryTasks = getTasksByCategory(category.id);
+                                        const isCategoryOpen = openCategories.has(category.id);
+                                        
+                                        // Calculate category payment stats
+                                        const categoryTotal = categoryTasks.reduce((sum, task) => sum + (task.amount || 0), 0);
+                                        const categoryReceived = categoryTasks.filter(task => task.isReceived).reduce((sum, task) => sum + (task.amount || 0), 0);
+                                        const categoryPaid = categoryTasks.reduce((sum, task) => sum + (task.paidAmount || 0), 0);
+                                        const categoryProgress = categoryTotal > 0 ? Math.round((categoryPaid / categoryTotal) * 100) : 0;
+
+                                        return (
+                                          <Card key={`category-${category.id}`} className="border-l-4 border-l-orange-400">
+                                            <Collapsible open={isCategoryOpen} onOpenChange={() => toggleCategory(category.id)}>
+                                              <CollapsibleTrigger asChild>
+                                                <CardHeader className="cursor-pointer hover:bg-gray-50 transition-colors py-3">
+                                                  <div className="flex items-center justify-between">
+                                                    <div className="flex items-center space-x-3">
+                                                      {isCategoryOpen ? (
+                                                        <ChevronDown className="h-4 w-4 text-gray-500" />
+                                                      ) : (
+                                                        <ChevronRight className="h-4 w-4 text-gray-500" />
+                                                      )}
+                                                      <Wrench className="h-4 w-4 text-orange-600" />
+                                                      <div>
+                                                        <h4 className="font-medium">{category.name}</h4>
+                                                        <div className="flex items-center gap-1 text-sm text-gray-600">
+                                                          <Calendar size={14} />
+                                                          <span>
+                                                            {category.startDate.toLocaleDateString()} - {category.endDate.toLocaleDateString()}
+                                                          </span>
+                                                        </div>
+                                                      </div>
+                                                    </div>
+                                                    <div className="flex items-center space-x-2">
+                                                      <div className="text-center">
+                                                        <div className="text-sm font-bold text-green-600">
+                                                          {categoryReceived.toLocaleString()} DH
+                                                        </div>
+                                                        <div className="text-xs text-gray-600">Reçu</div>
+                                                      </div>
+                                                      <div className="text-center">
+                                                        <div className="text-sm font-bold text-blue-600">
+                                                          {categoryPaid.toLocaleString()} DH
+                                                        </div>
+                                                        <div className="text-xs text-gray-600">Payé</div>
+                                                      </div>
+                                                      <Badge variant="outline" className="text-xs">
+                                                        {categoryTasks.filter(t => t.isPaid).length}/{categoryTasks.length}
+                                                      </Badge>
+                                                      <span className="text-sm font-medium">{categoryProgress}%</span>
+                                                    </div>
+                                                  </div>
+                                                  <Progress value={categoryProgress} className="h-1 mt-2" />
+                                                </CardHeader>
+                                              </CollapsibleTrigger>
+                                              <CollapsibleContent>
+                                                <CardContent className="pt-0">
+                                                  <div className="space-y-3 ml-6">
+                                                    <div className="flex justify-between items-center">
+                                                      <h5 className="text-sm font-medium text-gray-700">Tâches de Paiement</h5>
+                                                    </div>
+                                                    
+                                                    {categoryTasks.length === 0 ? (
+                                                      <p className="text-gray-500 text-xs py-2">Aucune tâche</p>
+                                                    ) : (
+                                                      categoryTasks.map((task) => {
+                                                        const isTaskOpen = openTasks.has(task.id);
+                                                        const remainingBalance = (task.amount || 0) - (task.paidAmount || 0);
+                                                        
+                                                        return (
+                                                          <Card key={`task-${task.id}`} className="border-l-4 border-l-purple-400 bg-purple-50/30">
+                                                            <Collapsible open={isTaskOpen} onOpenChange={() => toggleTask(task.id)}>
+                                                              <CollapsibleTrigger asChild>
+                                                                <CardContent className="p-3 cursor-pointer hover:bg-purple-50 transition-colors">
+                                                                  <div className="flex items-center justify-between">
+                                                                    <div className="flex items-center space-x-2">
+                                                                      {isTaskOpen ? (
+                                                                        <ChevronDown className="h-4 w-4 text-gray-500" />
+                                                                      ) : (
+                                                                        <ChevronRight className="h-4 w-4 text-gray-500" />
+                                                                      )}
+                                                                      <ClipboardList className="h-4 w-4 text-purple-600" />
+                                                                      <div>
+                                                                        <h6 className="font-medium text-sm">{task.name}</h6>
+                                                                        <div className="text-xs text-gray-600">
+                                                                          {getTeamName(task.teamId)} • {(task.amount || 0).toLocaleString()} DH
+                                                                        </div>
+                                                                      </div>
+                                                                    </div>
+                                                                    <div className="flex items-center space-x-2">
+                                                                      {task.isReceived && (
+                                                                        <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200 text-xs">
+                                                                          <CheckCircle className="h-3 w-3 mr-1" />
+                                                                          Réceptionnée
+                                                                        </Badge>
+                                                                      )}
+                                                                      {task.isPaid && (
+                                                                        <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-xs">
+                                                                          <CreditCard className="h-3 w-3 mr-1" />
+                                                                          Payée
+                                                                        </Badge>
+                                                                      )}
+                                                                      <Badge className={cn(
+                                                                        "text-xs",
+                                                                        remainingBalance > 0 ? "bg-orange-100 text-orange-800" : "bg-green-100 text-green-800"
+                                                                      )}>
+                                                                        {remainingBalance > 0 ? `${remainingBalance.toLocaleString()} DH restant` : 'Soldé'}
+                                                                      </Badge>
+                                                                    </div>
+                                                                  </div>
+                                                                </CardContent>
+                                                              </CollapsibleTrigger>
+                                                              
+                                                              <CollapsibleContent>
+                                                                <CardContent className="pt-0 pb-3 px-4">
+                                                                  <div className="space-y-3 ml-6">
+                                                                    {/* Payment Details Table */}
+                                                                    <div className="bg-white rounded-lg border border-purple-200 overflow-hidden">
+                                                                      <table className="w-full text-sm">
+                                                                        <thead className="bg-purple-100">
+                                                                          <tr>
+                                                                            <th className="px-4 py-2 text-left font-medium text-purple-900">Équipe</th>
+                                                                            <th className="px-4 py-2 text-left font-medium text-purple-900">Tâche</th>
+                                                                            <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Total</th>
+                                                                            <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Reçu</th>
+                                                                            <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Payé</th>
+                                                                            <th className="px-4 py-2 text-right font-medium text-purple-900">Solde Restant</th>
+                                                                            <th className="px-4 py-2 text-center font-medium text-purple-900">Actions</th>
+                                                                          </tr>
+                                                                        </thead>
+                                                                        <tbody>
+                                                                          <tr className="border-t border-purple-200">
+                                                                            <td className="px-4 py-3">{getTeamName(task.teamId)}</td>
+                                                                            <td className="px-4 py-3 font-medium">{task.name}</td>
+                                                                            <td className="px-4 py-3 text-right font-semibold">{(task.amount || 0).toLocaleString()} DH</td>
+                                                                            <td className="px-4 py-3 text-right">
+                                                                              <span className={cn(
+                                                                                "font-medium",
+                                                                                task.isReceived ? "text-green-600" : "text-gray-400"
+                                                                              )}>
+                                                                                {task.isReceived ? (task.amount || 0).toLocaleString() : '0'} DH
+                                                                              </span>
+                                                                            </td>
+                                                                            <td className="px-4 py-3 text-right">
+                                                                              <span className={cn(
+                                                                                "font-medium",
+                                                                                (task.paidAmount || 0) > 0 ? "text-blue-600" : "text-gray-400"
+                                                                              )}>
+                                                                                {(task.paidAmount || 0).toLocaleString()} DH
+                                                                              </span>
+                                                                            </td>
+                                                                            <td className="px-4 py-3 text-right">
+                                                                              <span className={cn(
+                                                                                "font-medium",
+                                                                                remainingBalance > 0 ? "text-orange-600" : "text-green-600"
+                                                                              )}>
+                                                                                {remainingBalance.toLocaleString()} DH
+                                                                              </span>
+                                                                            </td>
+                                                                            <td className="px-4 py-3">
+                                                                              <div className="flex items-center justify-center space-x-2">
+                                                                                {!task.isReceived && (
+                                                                                  <Button
+                                                                                    size="sm"
+                                                                                    variant="outline"
+                                                                                    onClick={() => handleMarkAsReceived(task.id)}
+                                                                                    disabled={loading}
+                                                                                    className="gap-1"
+                                                                                  >
+                                                                                    <Receipt className="h-3 w-3" />
+                                                                                    Réceptionner
+                                                                                  </Button>
+                                                                                )}
+                                                                                {task.isReceived && !task.isPaid && (
+                                                                                  <Button
+                                                                                    size="sm"
+                                                                                    onClick={() => handleMarkAsPaid(task.id)}
+                                                                                    disabled={loading}
+                                                                                    className="gap-1"
+                                                                                  >
+                                                                                    <CreditCard className="h-3 w-3" />
+                                                                                    Payer
+                                                                                  </Button>
+                                                                                )}
+                                                                                {task.isPaid && (
+                                                                                  <Badge className="bg-green-100 text-green-800">
+                                                                                    <CheckCircle className="h-3 w-3 mr-1" />
+                                                                                    Terminé
+                                                                                  </Badge>
+                                                                                )}
+                                                                                <Button
+                                                                                  size="sm"
+                                                                                  variant="ghost"
+                                                                                  onClick={() => openPaymentModal(task)}
+                                                                                  className="gap-1"
+                                                                                >
+                                                                                  <Edit className="h-3 w-3" />
+                                                                                  Gérer
+                                                                                </Button>
+                                                                              </div>
+                                                                            </td>
+                                                                          </tr>
+                                                                        </tbody>
+                                                                      </table>
+                                                                    </div>
+                                                                    
+                                                                    {/* Task Description */}
+                                                                    {task.description && (
+                                                                      <div className="text-sm text-gray-600 bg-gray-50 p-3 rounded-lg">
+                                                                        <strong>Description:</strong> {task.description}
+                                                                      </div>
+                                                                    )}
+                                                                  </div>
+                                                                </CardContent>
+                                                              </CollapsibleContent>
+                                                            </Collapsible>
+                                                          </Card>
+                                                        );
+                                                      })
+                                                    )}
+                                                  </div>
+                                                </CardContent>
+                                              </CollapsibleContent>
+                                            </Collapsible>
+                                          </Card>
+                                        );
+                                      })
+                                    )}
+                                  </div>
+                                </CardContent>
+                              </CollapsibleContent>
+                            </Collapsible>
+                          </Card>
+                        );
+                      })
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+
+          {/* Payment Modal */}
+          <Dialog open={paymentModalOpen} onOpenChange={setPaymentModalOpen}>
+            <DialogContent className="max-w-md">
+              <DialogHeader>
+                <DialogTitle>Gérer le Paiement</DialogTitle>
+              </DialogHeader>
+              {selectedTask && (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <h4 className="font-medium">{selectedTask.name}</h4>
+                    <p className="text-sm text-gray-600">{getTeamName(selectedTask.teamId)}</p>
+                    <div className="flex justify-between text-sm">
+                      <span>Montant total:</span>
+                      <span className="font-medium">{(selectedTask.amount || 0).toLocaleString()} DH</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span>Montant payé:</span>
+                      <span className="font-medium">{(selectedTask.paidAmount || 0).toLocaleString()} DH</span>
+                    </div>
+                    <div className="flex justify-between text-sm">
+                      <span>Solde restant:</span>
+                      <span className="font-medium">{((selectedTask.amount || 0) - (selectedTask.paidAmount || 0)).toLocaleString()} DH</span>
+                    </div>
+                  </div>
+                  
+                  <div className="space-y-3">
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="isReceived"
+                        checked={selectedTask.isReceived}
+                        onCheckedChange={(checked) => {
+                          setSelectedTask(prev => prev ? {...prev, isReceived: !!checked} : null);
+                        }}
+                      />
+                      <label htmlFor="isReceived" className="text-sm font-medium">
+                        Marquer comme réceptionnée
+                      </label>
+                    </div>
+                    
+                    <div className="flex items-center space-x-2">
+                      <Checkbox
+                        id="isPaid"
+                        checked={selectedTask.isPaid}
+                        onCheckedChange={(checked) => {
+                          setSelectedTask(prev => prev ? {...prev, isPaid: !!checked} : null);
+                        }}
+                      />
+                      <label htmlFor="isPaid" className="text-sm font-medium">
+                        Marquer comme payée
+                      </label>
+                    </div>
+                    
+                    <div className="space-y-2">
+                      <label htmlFor="paidAmount" className="text-sm font-medium">
+                        Montant payé
+                      </label>
+                      <Input
+                        id="paidAmount"
+                        type="number"
+                        value={selectedTask.paidAmount || 0}
+                        onChange={(e) => {
+                          const value = parseFloat(e.target.value) || 0;
+                          setSelectedTask(prev => prev ? {...prev, paidAmount: value} : null);
+                        }}
+                        placeholder="Montant payé"
+                      />
+                    </div>
+                  </div>
+                  
+                  <div className="flex justify-end space-x-2">
+                    <Button variant="outline" onClick={() => setPaymentModalOpen(false)}>
+                      Annuler
+                    </Button>
+                    <Button onClick={handleUpdatePayment} disabled={loading}>
+                      {loading ? 'Mise à jour...' : 'Mettre à jour'}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </div>
+      </div>
+    </div>
+  );
+}
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center space-x-3">
+                                <div className="p-2 bg-purple-100 rounded-lg">
+                                  <ClipboardList className="h-4 w-4 text-purple-600" />
+                                </div>
+                                <div>
+                                  <h5 className="font-semibold text-gray-900">{task.name}</h5>
+                                  <div className="flex items-center space-x-4 text-sm text-gray-600">
+                                    <div className="flex items-center">
+                                      <Users className="h-3 w-3 mr-1" />
+                                      {getTeamName(task.teamId)}
+                                    </div>
+                                    <div className="flex items-center">
+                                      <DollarSign className="h-3 w-3 mr-1" />
+                                      {(task.amount || 0).toLocaleString()} DH
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="flex items-center space-x-2">
+                                {task.isReceived && (
+                                  <Badge variant="outline" className="bg-green-50 text-green-700 border-green-200">
+                                    <CheckCircle className="h-3 w-3 mr-1" />
+                                    Réceptionnée
+                                  </Badge>
+                                )}
+                                {task.isPaid && (
+                                  <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200">
+                                    <CreditCard className="h-3 w-3 mr-1" />
+                                    Payée
+                                  </Badge>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Payment Details Table */}
+                            <div className="bg-white rounded-lg border border-purple-200 overflow-hidden">
+                              <table className="w-full text-sm">
+                                <thead className="bg-purple-100">
+                                  <tr>
+                                    <th className="px-4 py-2 text-left font-medium text-purple-900">Équipe</th>
+                                    <th className="px-4 py-2 text-left font-medium text-purple-900">Tâche</th>
+                                    <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Total</th>
+                                    <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Reçu</th>
+                                    <th className="px-4 py-2 text-right font-medium text-purple-900">Montant Payé</th>
+                                    <th className="px-4 py-2 text-right font-medium text-purple-900">Solde Restant</th>
+                                    <th className="px-4 py-2 text-center font-medium text-purple-900">Actions</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  <tr className="border-t border-purple-200">
+                                    <td className="px-4 py-3">{getTeamName(task.teamId)}</td>
+                                    <td className="px-4 py-3 font-medium">{task.name}</td>
+                                    <td className="px-4 py-3 text-right font-semibold">{(task.amount || 0).toLocaleString()} DH</td>
+                                    <td className="px-4 py-3 text-right">
+                                      <span className={cn(
+                                        "font-medium",
+                                        task.isReceived ? "text-green-600" : "text-gray-400"
+                                      )}>
+                                        {task.isReceived ? (task.amount || 0).toLocaleString() : '0'} DH
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-right">
+                                      <span className={cn(
+                                        "font-medium",
+                                        (task.paidAmount || 0) > 0 ? "text-blue-600" : "text-gray-400"
+                                      )}>
+                                        {(task.paidAmount || 0).toLocaleString()} DH
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-right">
+                                      {(() => {
+                                        const totalAmount = task.amount || 0;
+                                        const paidAmount = task.paidAmount || 0;
+                                        const remainingBalance = totalAmount - paidAmount;
+                                        return (
+                                          <span className={cn(
+                                            "font-medium",
+                                            remainingBalance > 0 ? "text-orange-600" : "text-green-600"
+                                          )}>
+                                            {remainingBalance.toLocaleString()} DH
+                                          </span>
+                                        );
+                                      })()}
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <div className="flex items-center justify-center space-x-2">
+                                        {!task.isReceived && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => handleMarkAsReceived(task.id)}
+                                            disabled={loading}
+                                            className="gap-1"
+                                          >
+                                            <Receipt className="h-3 w-3" />
+                                            Réceptionner
+                                          </Button>
+                                        )}
+                                        {task.isReceived && !task.isPaid && (
+                                          <Button
+                                            size="sm"
+                                            onClick={() => handleMarkAsPaid(task.id)}
+                                            disabled={loading}
+                                            className="gap-1"
+                                          >
+                                            <CreditCard className="h-3 w-3" />
+                                            Payer
+                                          </Button>
+                                        )}
+                                        {task.isPaid && (
+                                          <Badge className="bg-green-100 text-green-800">
+                                            <CheckCircle className="h-3 w-3 mr-1" />
+                                            Terminé
+                                          </Badge>
+                                        )}
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => openPaymentModal(task)}
+                                          disabled={loading}
+                                          className="gap-1 text-purple-600 hover:text-purple-700 hover:bg-purple-50"
+                                        >
+                                          <Edit className="h-3 w-3" />
+                                          Gérer
+                                        </Button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {/* Task Progress Indicator */}
+                            <div className="flex items-center space-x-4 text-xs">
+                              <div className="flex items-center space-x-2">
+                                <div className={cn(
+                                  "w-3 h-3 rounded-full",
+                                  task.isReceived ? "bg-green-500" : "bg-gray-300"
+                                )} />
+                                <span>Réception</span>
+                              </div>
+                              <div className="flex-1 h-px bg-gray-300" />
+                              <div className="flex items-center space-x-2">
+                                <div className={cn(
+                                  "w-3 h-3 rounded-full",
+                                  task.isPaid ? "bg-blue-500" : "bg-gray-300"
+                                )} />
+                                <span>Paiement</span>
+                              </div>
+                            </div>
+
+                            {/* Additional Task Info */}
+                            {task.description && (
+                              <div className="text-sm text-gray-600 bg-gray-50 p-3 rounded-lg">
+                                <strong>Description:</strong> {task.description}
+                              </div>
+                            )}
+                          </div>
+                        </CardContent>
+                      </Card>
+                      ))
+                    )}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+
+          {/* No Tasks Message */}
+          {filteredTasks.length === 0 && (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <DollarSign className="h-12 w-12 text-gray-400 mb-4" />
+                <h3 className="text-lg font-semibold text-gray-900 mb-2">Aucune tâche trouvée</h3>
+                <p className="text-gray-600 text-center">
+                  {searchTerm || statusFilter !== 'all' 
+                    ? 'Aucune tâche ne correspond à vos critères de recherche.' 
+                    : 'Cette villa n\'a pas encore de tâches.'}
+                </p>
+              </CardContent>
+            </Card>
+          )}
+          {filteredTasks.length === 0 && (
+            <Card className="border-2 border-dashed border-gray-300">
+              <CardContent className="pt-6">
+                <div className="text-center text-gray-500">
+                  <ClipboardList className="h-12 w-12 mx-auto mb-4 text-gray-400" />
+                  <h3 className="text-lg font-medium mb-2">Aucune tâche trouvée</h3>
+                  <p>
+                    {searchTerm || statusFilter !== 'all' 
+                      ? 'Aucune tâche ne correspond à vos critères de recherche.' 
+                      : 'Aucune tâche disponible pour la sélection actuelle.'}
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </>
+
+
+      
+      {/* Modal de Gestion des Paiements */}
+      <Dialog open={paymentModalOpen} onOpenChange={setPaymentModalOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Edit className="h-5 w-5 text-purple-600" />
+              Gestion du Paiement
+            </DialogTitle>
+          </DialogHeader>
+          
+          {selectedTaskForPayment && (
+            <div className="space-y-6">
+              {/* Informations de la tâche */}
+              <div className="bg-gray-50 p-4 rounded-lg">
+                <h4 className="font-semibold text-gray-900 mb-2">{selectedTaskForPayment.name}</h4>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <span className="text-gray-600">Villa:</span>
+                    <p className="font-medium">{getVillaName(selectedTaskForPayment.villaId)}</p>
+                  </div>
+                  <div>
+                    <span className="text-gray-600">Équipe:</span>
+                    <p className="font-medium">{getTeamName(selectedTaskForPayment.teamId)}</p>
+                  </div>
+                </div>
+              </div>
+              
+              {/* Montants - Total, Payé, Solde */}
+              <div className="space-y-4">
+                {/* Montant Total */}
+                <div className="space-y-2">
+                  <Label htmlFor="total-amount">Montant Total (DH)</Label>
+                  <Input
+                    id="total-amount"
+                    type="number"
+                    value={totalAmount}
+                    onChange={(e) => setTotalAmount(Number(e.target.value))}
+                    placeholder="Montant total en DH"
+                    min="0"
+                    step="0.01"
+                  />
+                </div>
+                
+                {/* Montant Payé */}
+                <div className="space-y-2">
+                  <Label htmlFor="paid-amount">Montant Payé (DH)</Label>
+                  <Input
+                    id="paid-amount"
+                    type="number"
+                    value={paidAmount}
+                    onChange={(e) => setPaidAmount(Number(e.target.value))}
+                    placeholder="Montant payé en DH"
+                    min="0"
+                    max={totalAmount}
+                    step="0.01"
+                  />
+                </div>
+                
+                {/* Solde Restant - Calculé automatiquement */}
+                <div className="bg-gray-50 p-3 rounded-lg">
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-600 font-medium">Solde Restant:</span>
+                    <span className={cn(
+                      "font-bold text-lg",
+                      remainingBalance > 0 ? "text-orange-600" : "text-green-600"
+                    )}>
+                      {remainingBalance.toLocaleString()} DH
+                    </span>
+                  </div>
+                  {remainingBalance > 0 && (
+                    <p className="text-sm text-orange-600 mt-1">
+                      Il reste {remainingBalance.toLocaleString()} DH à payer
+                    </p>
+                  )}
+                  {remainingBalance === 0 && (
+                    <p className="text-sm text-green-600 mt-1">
+                      ✅ Paiement complet
+                    </p>
+                  )}
+                  {remainingBalance < 0 && (
+                    <p className="text-sm text-red-600 mt-1">
+                      ⚠️ Montant payé supérieur au total
+                    </p>
+                  )}
+                </div>
+              </div>
+              
+              {/* Statut de paiement */}
+              <div className="space-y-2">
+                <Label>Statut de Paiement</Label>
+                <Select value={paymentStatus} onValueChange={(value: 'received' | 'paid' | 'partial') => setPaymentStatus(value)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="received">
+                      <div className="flex items-center gap-2">
+                        <Receipt className="h-4 w-4 text-green-600" />
+                        Réceptionné (non payé)
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="paid">
+                      <div className="flex items-center gap-2">
+                        <CreditCard className="h-4 w-4 text-blue-600" />
+                        Payé (complètement)
+                      </div>
+                    </SelectItem>
+                    <SelectItem value="partial">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 text-orange-600" />
+                        Paiement partiel
+                      </div>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              
+              {/* Statut actuel */}
+              <div className="bg-blue-50 p-3 rounded-lg">
+                <h5 className="font-medium text-blue-900 mb-2">Statut Actuel</h5>
+                <div className="space-y-2">
+                  <div className="flex items-center gap-4 text-sm">
+                    <div className="flex items-center gap-1">
+                      <div className={cn(
+                        "w-3 h-3 rounded-full",
+                        selectedTaskForPayment.isReceived ? "bg-green-500" : "bg-gray-300"
+                      )} />
+                      <span>Réceptionné</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <div className={cn(
+                        "w-3 h-3 rounded-full",
+                        selectedTaskForPayment.isPaid ? "bg-blue-500" : "bg-gray-300"
+                      )} />
+                      <span>Payé</span>
+                    </div>
+                  </div>
+                  
+                  {/* Informations de paiement */}
+                  <div className="bg-white p-2 rounded border text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-gray-600">Montant Total:</span>
+                      <span className="font-medium">{totalAmount.toLocaleString()} DH</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-600">Montant Payé:</span>
+                      <span className="font-medium text-green-600">{paidAmount.toLocaleString()} DH</span>
+                    </div>
+                    <div className="flex justify-between border-t pt-1 mt-1">
+                      <span className="text-gray-600 font-medium">Solde Restant:</span>
+                      <span className={cn(
+                        "font-bold",
+                        remainingBalance > 0 ? "text-orange-600" : "text-green-600"
+                      )}>
+                        {remainingBalance.toLocaleString()} DH
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          
+          <DialogFooter className="flex gap-2">
+            <Button
+              variant="outline"
+              onClick={closePaymentModal}
+              disabled={loading}
+            >
+              <X className="h-4 w-4 mr-1" />
+              Annuler
+            </Button>
+            <Button
+              onClick={handlePaymentUpdate}
+              disabled={loading}
+              className="bg-purple-600 hover:bg-purple-700"
+            >
+              <Save className="h-4 w-4 mr-1" />
+              {loading ? 'Mise à jour...' : 'Sauvegarder'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
